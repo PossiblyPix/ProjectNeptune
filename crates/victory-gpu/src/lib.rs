@@ -15,6 +15,10 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
+// Most of this crate runs on Windows only (the host's D3D12 and Win32); what is left of it
+// elsewhere (Linux, macOS: the tools and the tests that need no host) leaves helpers unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 #[cfg(windows)]
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
@@ -58,13 +62,23 @@ pub mod object;
 pub mod pipeline;
 #[cfg(windows)]
 mod overlay;
+#[cfg(windows)]
 mod picked;
 mod pixels;
+#[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
 pub mod preparing;
 #[cfg(windows)]
 pub mod streamline;
+/// Off Windows there is no Streamline to load: only what needs no library
+/// (`plan`: the modes and sizes the app's image patches read).
+#[cfg(not(windows))]
+pub mod streamline {
+    pub(crate) mod abi;
+    pub mod plan;
+    pub use plan::Mode;
+}
 
 /// Whether the F1 settings menu is open: the title is then given no keyboard.
 #[cfg(windows)]
@@ -123,7 +137,11 @@ pub use host::{on_failure, on_second};
 /// `victory_hle`'s input tells the start screens and loading (a handful) from the world
 /// (thousands), for `VICTORY_AUTO_A`.
 pub fn draws_a_frame() -> f64 {
-    overlay::draws_a_frame()
+    #[cfg(windows)]
+    return overlay::draws_a_frame();
+    // No host device off Windows, so nothing is drawn.
+    #[cfg(not(windows))]
+    0.0
 }
 
 /// Whether `switch` is on now, if it is one of those `VICTORY_AB` turns on and

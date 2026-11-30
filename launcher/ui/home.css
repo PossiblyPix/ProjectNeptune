@@ -17,7 +17,7 @@
   --orbit: linear-gradient(108deg, #FEC497, #E9639B, #988BD0);
   --head: Bahnschrift, "DIN Alternate", "Arial Narrow", Arial, sans-serif;
   --ui: "Chakra Petch", Bahnschrift, "Segoe UI", sans-serif;
-  --mono: Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --mono: Consolas, "DejaVu Sans Mono", "Liberation Mono", Menlo, monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --t: 320ms;   /* page transitions */
 }

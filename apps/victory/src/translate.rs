@@ -7,8 +7,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
+use victory_shader::emit;
+#[cfg(windows)]
 use victory_shader::emit::host::{self, Host};
-use victory_shader::emit::{self, validator::Validator};
+#[cfg(windows)]
+use victory_shader::emit::validator::Validator;
 use victory_shader::structure::{self, Atom, LaneExit};
 use victory_shader::{
     Container, FourCC, HwStage, NativeProgram, RootType, ShaderError, ir, native_programs,
@@ -16,6 +19,71 @@ use victory_shader::{
 use victory_shader::{io, resource};
 
 use crate::shader::{MAX_FILE, Source, sources};
+#[cfg(not(windows))]
+use self::off_windows::{Host, Validator, host};
+
+/// The two checks that need Windows (`--validate`: dxil.dll's validator;
+/// `--pipelines`: a host D3D12 device), as the translator's batch names them.
+/// Off Windows (Linux, macOS) neither loads, and the batch says so when asked
+/// for one; translating itself needs no host.
+#[cfg(not(windows))]
+mod off_windows {
+    use std::path::{Path, PathBuf};
+
+    use victory_shader::emit::HostShader;
+
+    const NO_VALIDATOR: &str = "--validate needs Windows (dxil.dll's validator)";
+    const NO_HOST: &str = "--pipelines needs Windows (a host D3D12 device)";
+
+    pub struct Validator(());
+
+    impl Validator {
+        pub fn default_path() -> Option<PathBuf> {
+            None
+        }
+
+        pub fn load(_: Option<&Path>) -> Result<Self, String> {
+            Err(NO_VALIDATOR.into())
+        }
+
+        pub fn validate(&mut self, _: &mut [u8]) -> Result<(), String> {
+            Err(NO_VALIDATOR.into())
+        }
+    }
+
+    pub struct Host(());
+
+    impl Host {
+        pub fn new(_: bool) -> Result<Self, String> {
+            Err(NO_HOST.into())
+        }
+
+        pub fn pipeline(&self, _: &HostShader, _: &HostShader) -> Result<(), String> {
+            Err(NO_HOST.into())
+        }
+
+        pub fn compute_pipeline(&self, _: &HostShader) -> Result<(), String> {
+            Err(NO_HOST.into())
+        }
+
+        pub fn mesh_pipeline(&self, _: &HostShader, _: &HostShader) -> Result<(), String> {
+            Err(NO_HOST.into())
+        }
+    }
+
+    pub mod host {
+        use victory_shader::emit::HostShader;
+
+        pub fn stub_vs(_: &HostShader) -> Result<HostShader, String> {
+            Err(super::NO_HOST.into())
+        }
+
+        /// Only made beside a [`super::Host`], which never is.
+        pub fn stub_ps() -> HostShader {
+            unreachable!("{}", super::NO_HOST)
+        }
+    }
+}
 
 #[derive(Default)]
 struct Tally {

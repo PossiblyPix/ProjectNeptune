@@ -3,6 +3,10 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
+// Most of this crate runs on Windows only (the host's D3D12 and Win32); what is left of it
+// elsewhere (Linux, macOS: the tools and the tests that need no host) leaves helpers unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 mod census;
 #[cfg(windows)]
 mod discord;

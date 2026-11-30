@@ -6,6 +6,10 @@
 //! (compiler options) and the zlib-compressed GFX10 code. The bitcode may use
 //! console-only intrinsics, so the GFX10 code is translated in general.
 
+// Most of this crate runs on Windows only (the host's D3D12 and Win32); what is left of it
+// elsewhere (Linux, macOS: the tools and the tests that need no host) leaves helpers unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 pub mod bvh;
 pub mod dxbc;
 pub mod dxil;

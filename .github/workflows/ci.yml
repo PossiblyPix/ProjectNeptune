@@ -31,3 +31,23 @@ jobs:
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
         run: cargo test --workspace --locked
+
+  # What needs no Windows: every crate builds on macOS (the tools: inspect, census, translate), the tests
+  # that need no host run there, and the launcher builds as a Mac app (Native AOT). The game itself is
+  # built for Windows and run through Wine on a Mac, which the job above covers.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --all-targets --locked
+      - name: Tests
+        run: cargo test --workspace --locked
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Launcher
+        run: launcher/build.sh

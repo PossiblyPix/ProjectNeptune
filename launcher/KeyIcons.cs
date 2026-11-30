@@ -55,6 +55,10 @@ static class KeyIcons
             if (dir.Length == 0) dir = @"C:\Windows\Fonts";
             return [Path.Combine(dir, "ARIALNB.TTF"), Path.Combine(dir, "seguisb.ttf"), Path.Combine(dir, "arialbd.ttf")];
         }
+        // macOS ships Arial, the narrow bold one too (Windows's first choice above); /Library/Fonts on older systems
+        if (OperatingSystem.IsMacOS())
+            return ["/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                    "/Library/Fonts/Arial Narrow Bold.ttf", "/Library/Fonts/Arial Bold.ttf", "/System/Library/Fonts/Supplemental/Verdana Bold.ttf"];
         return ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
                 "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
@@ -83,7 +87,7 @@ static class KeyIcons
             string? fontPath = null; Font? font = null;
             foreach (var p in Fonts()) if (Usable(p) is Font f) { fontPath = p; font = f; break; }
             if (font == null) { notes.Add($"keyboard prompt icons: none of these fonts is there with the letters ({string.Join(", ", Fonts())}): the game shows pad buttons"); return null; }
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neptune");
+            var dir = Path.Combine(AppPaths.LocalData, "Neptune");
             var gfx = Path.Combine(dir, "input_icons_kbm.gfx");
             var side = Path.Combine(dir, "input_icons_kbm.txt");
             // what it was made from: data.rpf's size and time, and the font

@@ -752,13 +752,16 @@ mod cpu_check_tests {
 
 #[cfg(not(windows))]
 pub fn run(_: &Path, _: Unimplemented, _: bool, _: bool, _: Console) -> Result<()> {
-    anyhow::bail!("running titles requires Windows")
+    anyhow::bail!(
+        "running titles requires Windows: on Linux and macOS, build victory for Windows and run that victory.exe through Wine (the launcher does)"
+    )
 }
 
 /// Before the title starts: the pipelines earlier runs drew with that this
 /// build has not made yet are made (`victory warm --used`, on every core),
 /// with a "Preparing shaders" window; Esc skips the rest. Nothing to make: no
 /// window. `VICTORY_WARM_FIRST=0` leaves it out.
+#[cfg(windows)]
 fn prepare_pipelines() {
     use std::sync::atomic::Ordering;
     if std::env::var("VICTORY_WARM_FIRST").as_deref() == Ok("0") {

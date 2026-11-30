@@ -45,6 +45,22 @@ Converting them ahead of time from files is only a warm-up.
 Everything except `victory-game` is platform-level and can be tested with
 any Xbox Series title.
 
+## Hosts
+
+The runtime (`victory run --execute`, `warm`) is a Windows program: it maps
+the title's x86-64 code into its own process and draws with the host's
+D3D12. On Linux and macOS that same `victory.exe` runs through Wine (the
+launcher starts it: `launcher/Launch.cs`, `Wrap`), so what such a host must
+have is a Wine whose Direct3D 12 gives the runtime a feature level 12_0
+device: vkd3d-proton on Linux, D3DMetal on Apple silicon. It is built for
+Windows from any host (`cargo xwin build --target x86_64-pc-windows-msvc`
+where there is no MSVC).
+
+Everything else builds on any host: the crates gate their Windows parts
+with `cfg(windows)`, so `inspect`, `census`, `shader-info`, `translate` and
+`shaders` run natively on Linux and macOS, and so do the tests that need no
+host. CI builds and tests that on macOS, besides the Windows job.
+
 ## Import resolution
 
 For every `dll!function` the title imports, in order:

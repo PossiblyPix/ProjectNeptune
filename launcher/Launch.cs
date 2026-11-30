@@ -1,5 +1,6 @@
 // Running Neptune: its tuned switch set ([`Preset`]), Series S with the title's own upscaler or
-// Series X, auto-A; the PC's paths from Settings.
+// Series X, auto-A; the PC's paths from Settings. Windows runs victory.exe itself; Linux and macOS run it
+// through Wine (Wrap, MacEnv).
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -13,6 +14,7 @@ sealed class Launch
     readonly string settingsFile;
     readonly string logDir;
     readonly string historyFile;
+    readonly string prefixDir;   // (macOS) the Wine prefix the launcher keeps for the game
     JsonObject settings = new();
     JsonObject history = new();   // per build: its runs (start, minutes, exit code) and its last shader warm-up
     Process? game;
@@ -27,6 +29,7 @@ sealed class Launch
         settingsFile = Path.Combine(profile, "settings.json");
         logDir = Path.Combine(profile, "logs");
         historyFile = Path.Combine(profile, "history.json");
+        prefixDir = Path.Combine(profile, "prefix");
         try { if (File.Exists(settingsFile)) settings = JsonNode.Parse(File.ReadAllText(settingsFile))!.AsObject(); } catch { settings = new(); }
         try { if (File.Exists(historyFile)) history = JsonNode.Parse(File.ReadAllText(historyFile))!.AsObject(); } catch { history = new(); }
     }
@@ -71,7 +74,9 @@ sealed class Launch
             ["gameOk"] = File.Exists(S("game")) && Path.GetFileName(S("game")).Equals("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase),
             ["running"] = game != null, ["runningId"] = gameId, ["busy"] = job != null,
             ["warmJobsDefault"] = Math.Max(2, Environment.ProcessorCount / 2), ["cores"] = Environment.ProcessorCount,
-            ["filesOk"] = ReleaseDir() != null, ["bundled"] = File.Exists(Path.Combine(Bundled, "victory.exe")),
+            ["filesOk"] = ReleaseDir() != null, ["bundled"] = BundledExe != null,
+            // Linux and macOS: what starts victory.exe, and whether it is there
+            ["runner"] = RunnerStatus(),
             ["fsrOk"] = S("fsrDll").Length == 0 || File.Exists(S("fsrDll")),
             ["dlssOn"] = B("dlss", false) && Rtx() >= 20,
             ["sl"] = SlStatus(),
@@ -194,7 +199,11 @@ sealed class Launch
 
     // the release this launcher came in: it ships beside victory.exe. A folder chosen in
     // Settings is only for a launcher that isn't in a release folder (testing from a build).
-    static string Bundled => AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    // (macOS: beside the .app, or inside it, where an app copied on its own still has it.)
+    static string Bundled => AppPaths.Home;
+    static string? BundledExe => new[] { AppPaths.Home, AppPaths.Resources }.Distinct().FirstOrDefault(d => File.Exists(Path.Combine(d, "victory.exe")));
+    // where cargo puts a build: target\release on Windows; built for Windows from Linux or macOS, the target's own folder
+    static readonly string[] Builds = [Path.Combine("target", "release"), Path.Combine("target", "x86_64-pc-windows-msvc", "release")];
     // built from a source tree (launcher\dist\ProjectNeptuneVI): the tree's root, where Neptune-Launcher.cmd is
     static string Tree => Path.GetFullPath(Path.Combine(Bundled, "..", "..", ".."));
     // (Neptune) the first line of a text file beside Neptune-Launcher.cmd (or in the chosen Neptune folder, or
@@ -204,7 +213,7 @@ sealed class Launch
         .FirstOrDefault(l => l.Length > 0);
     public string? ReleaseDir()
     {
-        if (File.Exists(Path.Combine(Bundled, "victory.exe"))) return Bundled;
+        if (BundledExe is string beside) return beside;
         var tree = Tree;
         var chosen = S("neptuneDir");
         // (Neptune) neptune-build.txt beside Neptune-Launcher.cmd: one line, the folder of a victory.exe built
@@ -214,8 +223,8 @@ sealed class Launch
         // a chosen release folder, or a source tree (or a folder inside it) with its build in target\release
         var dirs = new List<string>();
         if (!string.IsNullOrEmpty(pinned)) dirs.Add(pinned);
-        dirs.Add(Path.Combine(tree, "target", "release"));
-        if (chosen.Length > 0) dirs.AddRange([chosen, Path.Combine(chosen, "target", "release"), Path.Combine(chosen, "..", "target", "release")]);
+        dirs.AddRange(Builds.Select(b => Path.Combine(tree, b)));
+        if (chosen.Length > 0) dirs.AddRange([chosen, .. Builds.Select(b => Path.Combine(chosen, b)), .. Builds.Select(b => Path.Combine(chosen, "..", b))]);
         return dirs.Select(Path.GetFullPath).FirstOrDefault(d => File.Exists(Path.Combine(d, "victory.exe")));
     }
     // this release, for the header: release.json beside victory.exe (version, commit, date), or a team
@@ -306,7 +315,9 @@ sealed class Launch
         if (game != null) { app.Out("\nThe game is already running.\n", "bad"); return; }
         // (Neptune) a count being asked (victory.exe warm --count, a second or so) ends first
         for (int i = 0; i < 120 && Volatile.Read(ref counting) != 0; i++) Thread.Sleep(100);
-        if (Process.GetProcessesByName("victory").Length > 0) { app.Out("\nA victory.exe is already running: close it first.\n", "bad"); return; }
+        // (macOS: Wine's guest, named in Wine's command line and not in the process list)
+        if (OperatingSystem.IsMacOS() ? MacSystem.VictoryRunning() : Process.GetProcessesByName("victory").Length > 0)
+        { app.Out("\nA victory.exe is already running: close it first.\n", "bad"); return; }
         var (exeDir, play, label) = Target(id);
         var exe = exeDir == null ? "" : Path.Combine(exeDir, "victory.exe");
         if (!File.Exists(exe)) { app.Out($"\nNo victory.exe in {exeDir ?? "(no folder set)"}: build it or set the Neptune folder.\n", "bad"); return; }
@@ -342,7 +353,22 @@ sealed class Launch
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var started = DateTime.Now;
         var pending = new StringBuilder(); var gate = new object();
-        void Line(string? s) { if (s == null) return; log.WriteLine(s); lock (gate) { if (pending.Length < 200_000) pending.AppendLine(s); } }
+        var noDevice = 0;
+        void Line(string? s)
+        {
+            if (s == null) return;
+            log.WriteLine(s); lock (gate) { if (pending.Length < 200_000) pending.AppendLine(s); }
+            // (Linux, macOS) the runtime's "no host D3D12 device" (crates/victory-gpu/src/host.rs): the Wine that runs it
+            // has no Direct3D 12 at the level the game asks for. Said once, in words a player can act on.
+            if (!OperatingSystem.IsWindows() && s.Contains("no host D3D12 device") && Interlocked.Exchange(ref noDevice, 1) == 0)
+            {
+                var why = "this Wine gave the game no Direct3D 12 device (feature level 12_0): nothing will be drawn. "
+                    + (OperatingSystem.IsMacOS() ? "On a Mac that takes Apple silicon and a Wine with D3DMetal (Game Porting Toolkit, CrossOver): Settings › General › Runner."
+                                                 : "Check the runner's Direct3D 12 (vkd3d-proton) and the Vulkan driver: Settings › General › Runner.");
+                log.WriteLine("launcher: " + why);
+                app.Out($"\nlauncher: {why}\n", "bad");
+            }
+        }
         p.OutputDataReceived += (_, e) => Line(e.Data);
         p.ErrorDataReceived += (_, e) => Line(e.Data);
         var timer = new System.Threading.Timer(_ => { string t; lock (gate) { t = pending.ToString(); pending.Clear(); } if (t.Length > 0) app.Out(t, "game"); }, null, 250, 250);
@@ -374,20 +400,21 @@ sealed class Launch
         var env = new Dictionary<string, string>();
         foreach (var (n, v, _) in Preset(play)) env[n] = v;
         // The in-game F1 menu's choices (DLSS, frame generation), kept for the next Play.
-        var menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectNeptune", "menu.txt");
+        var menu = Path.Combine(AppPaths.LocalData, "ProjectNeptune", "menu.txt");
         if (File.Exists(menu))
             foreach (var line in File.ReadAllLines(menu))
                 if (Regex.Match(line.Trim(), "^(VICTORY_[A-Z0-9_]+)=(.*)$") is { Success: true } m) env[m.Groups[1].Value] = m.Groups[2].Value;
         if (B("autoA", true)) env["VICTORY_AUTO_A"] = "150";
         if (B("frametimeDump", false)) env["VICTORY_FRAMETIME_DUMP"] = "1";
         if (!B("thin", true)) env.Remove("VICTORY_THIN");
+        if (OperatingSystem.IsMacOS()) MacEnv(env);
         // Series S with the title's own resolution and upscaler, or Series X (Settings › Graphics)
         console.AddRange(["--console", B("seriesX", false) ? "series-x" : "series-s"]);
         // neptune-cache.txt beside Neptune-Launcher.cmd (or the release, or the chosen Neptune folder): one line, the
         // cache folder (a PC whose C: is full). (Neptune) beside Neptune-Launcher.cmd was not looked at before.
         var pinned = Pinned("neptune-cache.txt");
         if (!env.ContainsKey("VICTORY_CACHE_DIR"))
-            env["VICTORY_CACHE_DIR"] = WinPath(pinned ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neptune", "cache"));
+            env["VICTORY_CACHE_DIR"] = WinPath(pinned ?? DefaultCache);
         env["VICTORY_GAME_DIR"] = WinPath(Path.GetDirectoryName(Path.GetFullPath(S("game")))!);
         // "Save video memory", for every build: the team's sets are tuned for 16 GB cards, and on a
         // smaller one these two are what to lower first (unset: Neptune's own choice)
@@ -414,7 +441,7 @@ sealed class Launch
             // the repository (mods\README.md), when a player put one there; else the one made below.
             if (string.IsNullOrEmpty(icons))
             {
-                icons = new[] { S("neptuneDir"), exeDir, Path.Combine(exeDir, "..", "..") }
+                icons = new[] { S("neptuneDir"), exeDir, Path.Combine(exeDir, "..", ".."), Path.Combine(exeDir, "..", "..", "..") }
                     .Where(d => d.Length > 0).Select(d => Path.GetFullPath(Path.Combine(d, "mods", "input_icons_kbm.gfx"))).FirstOrDefault(File.Exists);
                 from = "the mods folder";
             }
@@ -606,14 +633,67 @@ sealed class Launch
             }, low: true);
     }
 
-    // ---- Windows runs victory.exe itself; Linux runs it through Wine/Proton (Settings › Runner) ----
+    // ---- Windows runs victory.exe itself; Linux and macOS run it through Wine (Settings › General › Runner) ----
     (string file, List<string> args) Wrap(string exe, List<string> args)
     {
         if (OperatingSystem.IsWindows()) return (exe, args);
-        var runner = SplitArgs(S("wine", "wine"));
+        var runner = SplitArgs(RunnerCommand());
         var all = runner.Skip(1).ToList(); all.Add(exe); all.AddRange(args);
-        return (runner.Count > 0 ? runner[0] : "wine", all);
+        var file = runner.Count > 0 ? runner[0] : "wine";
+        // (macOS) a bare name: an app opened from Finder has no Homebrew folder in its PATH
+        if (OperatingSystem.IsMacOS() && !file.Contains('/') && OnPath(file) is string full) file = full;
+        return (file, all);
     }
+    // The command that starts victory.exe: the one in Settings; without one, "wine" on Linux, and on macOS
+    // the first Wine found (MacSystem.FindWine: those that draw Direct3D 12 with Metal first).
+    string RunnerCommand()
+    {
+        if (S("wine").Trim() is { Length: > 0 } set) return set;
+        return OperatingSystem.IsMacOS() && MacSystem.FindWine() is string found ? $"\"{found}\"" : "wine";
+    }
+    // for the page: the command, whether Settings names it, and whether its program is there
+    JsonObject? RunnerStatus()
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        var (file, _) = Wrap("victory.exe", []);
+        return new JsonObject { ["command"] = RunnerCommand(), ["own"] = S("wine").Trim().Length > 0,
+            ["ok"] = file.Contains('/') ? File.Exists(file) : OnPath(file) != null };
+    }
+    // a program by its name alone, in PATH (macOS: and in Homebrew's folders)
+    public static string? OnPath(string name) => (Environment.GetEnvironmentVariable("PATH") ?? "")
+        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Concat(OperatingSystem.IsMacOS() ? MacSystem.BrewDirs : [])
+        .Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
+
+    // (macOS) What Wine is given, before the tester's own switches (which win):
+    // - VICTORY_DATA_DIR: the game's saves in a folder of the Mac's own, whichever Wine and prefix run it
+    //   (SaveLocations.MacData: the save manager reads the same folder);
+    // - a prefix of the launcher's own, so nothing is changed in the player's ~/.wine, unless their environment or
+    //   their runner names one (CrossOver keeps bottles of its own: its runner takes --bottle); made without
+    //   Mono and Gecko, which victory.exe does not use and Wine would ask to download;
+    // - no line for each call Wine has not written yet (fixme), which the game makes by the thousand, and only
+    //   the errors of MoltenVK (WineHQ's Direct3D 12 goes through it), which otherwise lists every extension;
+    // - Wine's faster waits, where the build has them (MSync, ESync; ignored elsewhere);
+    // - Homebrew's folders in PATH, which an app opened from Finder does not have.
+    void MacEnv(Dictionary<string, string> env)
+    {
+        var runner = RunnerCommand();
+        bool Theirs(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } || runner.Contains(name + "=");
+        env["VICTORY_DATA_DIR"] = WinPath(SaveLocations.MacData);
+        if (!Theirs("WINEPREFIX") && !runner.Contains("CrossOver", StringComparison.OrdinalIgnoreCase) && !runner.Contains("--bottle"))
+        {
+            env["WINEPREFIX"] = prefixDir;
+            if (!Theirs("WINEDLLOVERRIDES")) env["WINEDLLOVERRIDES"] = "mscoree,mshtml=";
+        }
+        foreach (var (name, value) in new[] { ("WINEDEBUG", "fixme-all"), ("WINEMSYNC", "1"), ("WINEESYNC", "1"), ("MVK_CONFIG_LOG_LEVEL", "1") })
+            if (!Theirs(name)) env[name] = value;
+        var path = (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin").Split(':', StringSplitOptions.RemoveEmptyEntries).ToList();
+        path.AddRange(MacSystem.BrewDirs.Where(d => !path.Contains(d)));
+        env["PATH"] = string.Join(':', path);
+    }
+    // (macOS: ~/Library/Caches, which Time Machine leaves out: gigabytes that a warm-up makes again)
+    static string DefaultCache => OperatingSystem.IsMacOS()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "Neptune", "cache")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neptune", "cache");
     static string WinPath(string p) => OperatingSystem.IsWindows() ? p : "Z:" + p.Replace('/', '\\');
 
     static ProcessStartInfo Start(string file, List<string> args, string cwd, Dictionary<string, string> env)
@@ -701,9 +781,22 @@ sealed class Launch
         string gpu = "", driver = ""; long vram = 0, ram = 0, ramFree = 0, disk = -1;
         try { Gpu(ref gpu, ref driver, ref vram); } catch { }
         try { Memory(ref ram, ref ramFree); } catch { }
-        try { if (File.Exists(S("game"))) disk = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(S("game")))!).AvailableFreeSpace; } catch { }
+        // the volume the game is on: its drive on Windows; elsewhere the game's own folder says which (a root is always /)
+        try
+        {
+            if (File.Exists(S("game")))
+            {
+                var full = Path.GetFullPath(S("game"));
+                disk = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(full)! : Path.GetDirectoryName(full)!).AvailableFreeSpace;
+            }
+        }
+        catch { }
+        string? cpuNote = null;
+        try { if (OperatingSystem.IsMacOS()) cpuNote = MacSystem.CpuNote(); } catch { }
         app.Post(new JsonObject { ["type"] = "pc", ["gpu"] = gpu, ["driver"] = driver, ["vram"] = vram, ["ram"] = ram, ["ramFree"] = ramFree, ["disk"] = disk,
-            ["cpu"] = Environment.ProcessorCount, ["rtx"] = Streamline.RtxGeneration(gpu) });
+            ["cpu"] = Environment.ProcessorCount, ["rtx"] = Streamline.RtxGeneration(gpu),
+            // (macOS) why this Mac's processor cannot run the game's code, when it cannot
+            ["cpuNote"] = cpuNote });
     }
 #if WINDOWS
     // the display adapters' entries in the registry: the card with the most memory
@@ -737,6 +830,7 @@ sealed class Launch
 #else
     static void Gpu(ref string name, ref string driver, ref long vram)
     {
+        if (OperatingSystem.IsMacOS()) { MacSystem.Gpu(ref name, ref driver, ref vram); return; }
         // the first card the kernel's DRM lists with a known vendor
         foreach (var dev in Directory.Exists("/sys/class/drm") ? Directory.GetDirectories("/sys/class/drm", "card?") : [])
         {
@@ -760,6 +854,7 @@ sealed class Launch
     }
     static void Memory(ref long total, ref long free)
     {
+        if (OperatingSystem.IsMacOS()) { MacSystem.Memory(ref total, ref free); return; }
         foreach (var line in File.ReadLines("/proc/meminfo"))
         {
             var m = Regex.Match(line, @"^(MemTotal|MemAvailable):\s+(\d+) kB");

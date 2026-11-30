@@ -8,7 +8,9 @@ sealed class SaveLocations
     static readonly Regex SteamLibraryPath = new(@"^\s*""path""\s*""([^""]+)""", RegexOptions.Multiline);
     readonly bool test;
     readonly string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    readonly string? windowsData;
+    // VIctory's data folder where it is always the same one: Windows, macOS, the test profile. Linux looks
+    // through its Wine and Proton prefixes instead (Detect), or takes the folder the player chose.
+    readonly string? dataRoot;
     readonly string selectionFile;
     string? selected;
     string[] detected = [];
@@ -19,21 +21,24 @@ sealed class SaveLocations
     public SaveLocations(bool test, string? overridePath)
     {
         this.test = test;
-        string localData = OperatingSystem.IsWindows()
-            ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
-            : GetLinuxDataHome();
+        string localData = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? AppPaths.LocalData : GetLinuxDataHome();
         ProfileDirectory = Path.Combine(localData, test ? "VISaveManager-test" : "VISaveManager");
         selectionFile = Path.Combine(ProfileDirectory, "game-save-directory.txt");
 
-        if (test) windowsData = Path.Combine(ProfileDirectory, "victory-data");
-        else if (OperatingSystem.IsWindows()) windowsData = Path.Combine(localData, "victory", "data");
+        if (test) dataRoot = Path.Combine(ProfileDirectory, "victory-data");
+        else if (OperatingSystem.IsWindows()) dataRoot = Path.Combine(localData, "victory", "data");
         else if (overridePath != null) selected = ValidateSelection(overridePath);
+        else if (OperatingSystem.IsMacOS()) dataRoot = MacData;
         else if (File.Exists(selectionFile))
         {
             string saved = File.ReadAllText(selectionFile).Trim();
             if (Path.IsPathFullyQualified(saved)) selected = saved;
         }
     }
+
+    // (macOS) Whichever Wine and prefix run victory.exe, the launcher points it at this folder of the Mac's own
+    // (VICTORY_DATA_DIR, Launch.cs): the saves are then in one known place, as on Windows.
+    public static string MacData => Path.Combine(AppPaths.LocalData, "victory", "data");
 
     string GetLinuxDataHome()
     {
@@ -43,11 +48,11 @@ sealed class SaveLocations
 
     public string? GetSaveDirectory()
     {
-        if (windowsData != null)
+        if (dataRoot != null)
         {
-            string preferred = Path.Combine(windowsData, TitleId, "saves");
+            string preferred = Path.Combine(dataRoot, TitleId, "saves");
             if (Directory.Exists(preferred)) return preferred;
-            return Directories(windowsData).Select(d => Path.Combine(d, "saves")).FirstOrDefault(Directory.Exists);
+            return Directories(dataRoot).Select(d => Path.Combine(d, "saves")).FirstOrDefault(Directory.Exists);
         }
         if (selected != null) return selected;
         if (DateTime.UtcNow - lastScan >= TimeSpan.FromSeconds(5))
@@ -61,7 +66,7 @@ sealed class SaveLocations
     public string RequireWritableLocation()
     {
         var directory = GetSaveDirectory();
-        if (windowsData != null) return directory ?? Path.Combine(windowsData, TitleId, "saves");
+        if (dataRoot != null) return directory ?? Path.Combine(dataRoot, TitleId, "saves");
         if (directory == null) throw new InvalidOperationException("Choose the VIctory save folder before loading a save.");
         return ValidateSelection(directory);
     }

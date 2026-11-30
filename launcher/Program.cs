@@ -36,6 +36,7 @@ static class Program
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].Equals("--test", StringComparison.OrdinalIgnoreCase)) continue;
+            if (args[i].StartsWith("-psn_", StringComparison.Ordinal)) continue;   // what older macOS hands an app opened from Finder
             if (args[i] == "--save-dir" && i + 1 < args.Length && !args[i + 1].StartsWith("--"))
             {
                 saveDirectory = args[++i];
@@ -54,7 +55,7 @@ static class Program
             Console.Error.WriteLine("--test uses its own save folder. Run it without --save-dir.");
             return 2;
         }
-        try { return new LinuxHost(test, saveDirectory).Run(); }
+        try { return OperatingSystem.IsMacOS() ? new MacHost(test, saveDirectory).Run() : new LinuxHost(test, saveDirectory).Run(); }
         catch (Exception error)
         {
             Console.Error.WriteLine(App.Title + ": " + error.Message);
@@ -91,7 +92,7 @@ interface IDesktopHost
     void RevealExport(string path);
     string? PickFolder(string title);
     string? PickFile(string title, string pattern, string patternName);
-    bool CustomFrame { get; }          // the page draws the title bar (Windows)
+    bool CustomFrame { get; }          // the page draws the title bar (Windows, Linux; macOS keeps its own)
     void Window(string cmd);           // min, max, close from the page's own buttons
 }
 
@@ -101,7 +102,7 @@ sealed class SaveManager(IDesktopHost host, bool test, string? saveDirectory)
     readonly SaveLocations locations = new(test, saveDirectory);
     public string ProfileDirectory => locations.ProfileDirectory;
     string SnapsRoot => Path.Combine(ProfileDirectory, "saves");
-    static string TeamRoot => Path.Combine(AppContext.BaseDirectory, "team-saves");
+    static string TeamRoot => Path.Combine(AppPaths.Resources, "team-saves");
 
     // messages to the page: types known at build time, so Native AOT needs no reflection
     void Send(SavesMessage value) => host.Post(JsonSerializer.Serialize(value, VismJson.Default.SavesMessage));
@@ -204,6 +205,8 @@ sealed class SaveManager(IDesktopHost host, bool test, string? saveDirectory)
             }
             return false;
         }
+        // (macOS) Wine's guest: its name is in Wine's command line, not in the process list
+        if (OperatingSystem.IsMacOS()) return MacSystem.VictoryRunning();
         try { return Process.GetProcessesByName("victory").Length > 0; } catch { return false; }
     }
     static void Open(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { } }
@@ -416,7 +419,7 @@ sealed class SaveManager(IDesktopHost host, bool test, string? saveDirectory)
     //      source tree) are taken into the kept saves once each, by file name and size, remembered in
     //      shipped-saves.txt in the profile: a shipped save the player deleted does not come back. Nothing is
     //      loaded: they are listed like any import, with Load.
-    static string ShippedRoot => Path.Combine(AppContext.BaseDirectory, "saves");
+    static string ShippedRoot => Path.Combine(AppPaths.Resources, "saves");
     string ShippedFile => Path.Combine(ProfileDirectory, "shipped-saves.txt");
     bool shippedChecked;
     public void ImportShipped()

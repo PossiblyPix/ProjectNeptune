@@ -1,4 +1,6 @@
 // The window's own title bar, on Windows and on Linux (both pages load this after their own script).
+// macOS keeps its own title bar and its traffic lights (MacHost.cs): the host says so (frame: false) and
+// nothing here shows.
 // The buttons are drawn here as Windows 11's are: thin line icons, 46 px wide, red close.
 // On Windows the header's `app-region: drag` does dragging, snapping and double-click to maximize.
 // GTK has no such regions, so on Linux a press on the header asks the window manager to move the
