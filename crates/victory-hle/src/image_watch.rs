@@ -28,6 +28,7 @@ fn words(text: &str) -> Vec<Word> {
 }
 
 /// `word` of the image at `base`; `None` if it cannot be read.
+#[cfg(windows)]
 fn read(base: usize, word: &Word) -> Option<u64> {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -44,6 +45,12 @@ fn read(base: usize, word: &Word) -> Option<u64> {
         )
     };
     (ok != 0).then(|| u64::from_le_bytes(value))
+}
+
+/// Off Windows no title image is mapped: nothing to read.
+#[cfg(not(windows))]
+fn read(_: usize, _: &Word) -> Option<u64> {
+    None
 }
 
 /// Starts watching the image at `base`, if asked for.
@@ -90,11 +97,14 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!((all[0].name.as_str(), all[0].offset, all[0].bytes), ("used", 0x98d_26d8, 8));
         assert_eq!((all[1].name.as_str(), all[1].offset, all[1].bytes), ("failed", 0x10, 1));
-        let memory = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
         let word = |offset, bytes| Word { name: String::new(), offset, bytes };
-        let base = memory.as_ptr() as usize;
-        assert_eq!(read(base, &word(0, 4)), Some(0x4433_2211));
-        assert_eq!(read(base, &word(2, 1)), Some(0x33));
+        #[cfg(windows)]
+        {
+            let memory = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+            let base = memory.as_ptr() as usize;
+            assert_eq!(read(base, &word(0, 4)), Some(0x4433_2211));
+            assert_eq!(read(base, &word(2, 1)), Some(0x33));
+        }
         assert_eq!(read(8, &word(0, 8)), None);
     }
 }

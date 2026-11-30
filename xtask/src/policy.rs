@@ -14,10 +14,11 @@ use anyhow::{Context, Result, bail};
 const MAX_FILE_SIZE: usize = 640 * 1024;
 const MAX_ENCODED_RUN: usize = 512;
 
-// (py: tools/gfx_input_icons.py; wpaProfile: table layouts for the system's trace viewer.)
+// (py: tools/gfx_input_icons.py; wpaProfile: table layouts for the system's trace viewer;
+// command: a shell script that Finder runs on a double-click, macOS's `.cmd`.)
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
-    "py", "wpaprofile",
+    "command", "py", "wpaprofile",
 ];
 /// The player's launcher (`launcher/`, a .NET desktop app with a web-page UI) is our own C#,
 /// HTML, JavaScript, CSS and SVG. Those types are allowed there and nowhere else.
@@ -277,6 +278,7 @@ mod tests {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
+        assert!(check("Neptune-Launcher.command", b"#!/bin/bash\n").is_empty());
     }
 
     #[test]

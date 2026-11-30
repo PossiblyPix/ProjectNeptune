@@ -24,6 +24,10 @@ function ago(iso) {
 
 const ID = 'public';
 let A = { os: 'windows' };              // the app
+const pc = () => (A.os === 'macos' ? 'Mac' : 'PC');   // what the page calls this computer
+// (Linux, macOS) victory.exe is started through Wine: false when the runner's program is not there
+const runnerOk = () => !S.runner || S.runner.ok !== false;
+const runnerText = () => String(S.runner?.command || '').replaceAll('"', '');
 let S = { settings: {}, history: {} };  // settings, running state, history
 let PC = null;                          // the PC checks
 let SV = null;                          // the save manager's list
@@ -123,7 +127,7 @@ function renderHome() {
   renderDlssHome(setup && !running && !job);
   $('#hero').classList.toggle('needsetup', setup && !running && !job);
   navBadges();
-  $('#setAlert').hidden = !setup;
+  $('#setAlert').hidden = !setup && runnerOk();
   $('#heroNote').textContent = '';
 
   // cards
@@ -147,7 +151,8 @@ function renderHome() {
   else if (ss === 'flags') c('#cShaders', 'Out of date', toDo ? `Settings changed · ${toDo}` : 'Settings changed: warm again', 'warn');
   else if (ss === 'out') c('#cShaders', 'Out of date', toDo || 'Warm again', 'warn');
   else c('#cShaders', 'Warm', warmSub(), 'ok');
-  if (PC) c('#cPc', PC.gpu || 'Graphics card', [PC.driver && 'Driver ' + PC.driver, PC.vram && gb(PC.vram)].filter(Boolean).join(' · ') || 'details unavailable');
+  // (macOS has no driver of the card's own: its version says it)
+  if (PC) c('#cPc', PC.gpu || 'Graphics card', [PC.driver && (A.os === 'macos' ? PC.driver : 'Driver ' + PC.driver), PC.vram && gb(PC.vram)].filter(Boolean).join(' · ') || 'details unavailable');
 
   renderChecks();
   renderSaveTiles();
@@ -159,10 +164,12 @@ function checksList() {
   const L = [];
   L.push(['Game dump', S.gameOk ? ['Found', 'ok'] : ['Not set', 'bad']]);
   L.push(['Project Neptune VI files', S.filesOk ? ['Found', 'ok'] : ['Missing', 'bad']]);
+  if (S.runner) L.push(['Wine', S.runner.ok ? ['Found', 'ok'] : ['Not found', 'bad']]);
   if (PC) {
     if (PC.vram) L.push(['Graphics memory', PC.vram >= 15e9 ? [gb(PC.vram), 'ok'] : [`${gb(PC.vram)} · ${saverOn() ? 'saver on' : 'turn saver on'}`, saverOn() ? 'ok' : 'warn']]);
     if (PC.ram) L.push(['Free memory', PC.ramFree >= 16e9 ? [`${gb(PC.ramFree)} free`, 'ok'] : [`16 GB needed · ${gb(PC.ramFree)} free`, 'warn']]);
     if (PC.disk >= 0) L.push(['Disk space', PC.disk >= 10e9 ? ['OK', 'ok'] : [`${gb(PC.disk)} free`, 'warn']]);
+    if (PC.cpuNote) L.push(['Processor', [PC.cpuNote, 'bad']]);
   }
   return L;
 }
@@ -248,7 +255,7 @@ function closeSettings() {
 // a red ! where set-up needs something: on the setting itself and on its section in the menu
 const bang = '<span class="bang" title="Needs attention" aria-label="Needs attention">!</span>';
 function navBadges() {
-  const general = !S.gameOk || !S.filesOk;
+  const general = !S.gameOk || !S.filesOk || !runnerOk();
   $$('.sn').forEach((b) => {
     const want = b.dataset.sec === 'general' && general, has = b.querySelector('.bang');
     if (want && !has) b.insertAdjacentHTML('beforeend', bang);
@@ -392,6 +399,12 @@ const SECTIONS = {
       `<div class="acts"><button class="mini" data-pickdir="neptuneDir">Choose…</button></div>`, pathCode('neptuneDir'))]),
     ...(A.os === 'linux' ? [row('Runner', 'How victory.exe is started on Linux: wine, or a Proton command such as <code>umu-run</code>',
       `<input class="field runner" data-text="wine" value="${esc(st('wine', ''))}" placeholder="wine" spellcheck="false">`)] : []),
+    // macOS: left empty, the launcher takes the first Wine it finds (the placeholder shows which)
+    ...(A.os === 'macos' ? [row((runnerOk() ? '' : bang) + 'Runner',
+      'How victory.exe is started on macOS: a Wine that draws Direct3D 12 (Game Porting Toolkit, CrossOver). Leave it empty to use the first one found on this Mac.'
+        + (runnerOk() ? '' : ' <span class="bad">None found: install one, or give its path here.</span>')
+        + ' CrossOver takes the name of its bottle: <code>…/CrossOver/bin/wine --bottle Name</code>',
+      `<input class="field runner" data-text="wine" value="${esc(st('wine', ''))}" placeholder="${esc(!S.runner?.own && S.runner?.ok ? runnerText() : 'wine')}" spellcheck="false">`)] : []),
     row('Set up again', 'Shows the welcome steps again', '<button class="mini" data-act="welcome">Open</button>'),
   ]],
   graphics: () => ['Graphics', 'Changes apply the next time you press Play.', [
@@ -408,7 +421,7 @@ const SECTIONS = {
   performance: () => ['Performance', 'What happens around each run.', [
     row('Skip the start screens', 'Presses A for you until the world has loaded (it stops at your first key press, and after 150 seconds at the latest)', tog('autoA', st('autoA', true), 'Skip the start screens')),
     row('Extra draw threads', 'Spreads the game’s drawing over more of your CPU (recommended)', tog('thin', st('thin', true), 'Extra draw threads')),
-    row('Warm-up threads', `How many shaders are prepared at once. All ${S.cores || ''} is fastest; half (the default) uses less memory and keeps your PC usable.`,
+    row('Warm-up threads', `How many shaders are prepared at once. All ${S.cores || ''} is fastest; half (the default) uses less memory and keeps your ${pc()} usable.`,
       `<div class="seg" role="radiogroup" aria-label="Warm-up threads">${[['half', S.warmJobsDefault], ['all', S.cores]].map(([k, n]) => `<button data-jobs="${n}" class="${(st('warmJobs', 0) || S.warmJobsDefault) == n ? 'on' : ''}">${k === 'half' ? 'Half' : 'All'} (${n})</button>`).join('')}</div>`),
     row('Warm shaders now', 'About 10 minutes on the first warm-up, then the first run doesn’t stutter or show dark areas', `<button class="mini" data-act="warm" ${S.running || job ? 'disabled' : ''}>${job ? 'Warming…' : 'Warm'}</button>`),
   ]],
@@ -483,13 +496,14 @@ function renderWelcome() {
       ${ck('i', 'Supported version: newer game updates may not work yet')}
     </div>`;
   const vram = PC?.vram || 0;
-  $('#w1').innerHTML = !PC ? '<div class="checklist">' + ck('i', 'Looking at your PC…') + '</div>' : `
+  $('#w1').innerHTML = !PC ? '<div class="checklist">' + ck('i', `Looking at your ${pc()}…`) + '</div>' : `
     <div class="checklist">
-      ${ck(PC.gpu ? 'y' : 'i', `Graphics card: ${esc(PC.gpu || 'not found')}`, [PC.driver && 'driver ' + esc(PC.driver), vram && gb(vram)].filter(Boolean).join(' · '))}
+      ${ck(PC.gpu ? 'y' : 'i', `Graphics card: ${esc(PC.gpu || 'not found')}`, [PC.driver && (A.os === 'macos' ? '' : 'driver ') + esc(PC.driver), vram && gb(vram)].filter(Boolean).join(' · '))}
       ${vram ? (vram >= 15e9 ? ck('y', 'Video memory: enough for the full setting') : ck('n', 'Video memory under 16 GB: the memory saver is on for you', 'Settings › Graphics')) : ''}
       ${PC.ram ? (PC.ram >= 30e9 ? ck('y', `Memory: ${gb(PC.ram)}`) : ck('n', `Memory: ${gb(PC.ram)}`, 'the game uses about 14 GB: close other apps while playing')) : ''}
       ${PC.disk >= 0 ? (PC.disk >= 10e9 ? ck('y', `Disk: ${gb(PC.disk)} free`) : ck('n', `Disk: only ${gb(PC.disk)} free`, 'the shader cache needs a few GB')) : ''}
-      ${ck('i', `Processor: ${PC.cpu} threads`)}
+      ${PC.cpuNote ? ck('x', `Processor: ${esc(PC.cpuNote)}`) : ck('i', `Processor: ${PC.cpu} threads`)}
+      ${S.runner ? (S.runner.ok ? ck('y', 'Wine found', esc(runnerText())) : ck('x', 'No Wine found: the game is a Windows program and runs through one', 'Settings › General › Runner')) : ''}
     </div>`;
   const h = hist(), wpw = warmProgress();
   $('#w2').innerHTML = `
@@ -614,6 +628,9 @@ window.vismReceive = (m) => {
       $('#winBtns').hidden = !m.frame;
       document.body.classList.toggle('framed', !!m.frame);
       $('#testTag').hidden = !m.test;
+      // a Mac is not a PC, and its keyboard has other keys
+      $$('[data-pc]').forEach((x) => { x.textContent = pc(); });
+      if (m.os === 'macos') $$('[data-mac]').forEach((x) => { if (x.dataset.mac) x.textContent = x.dataset.mac; x.hidden = false; });
       break;
     case 'settings': {
       const was = !!S.running;

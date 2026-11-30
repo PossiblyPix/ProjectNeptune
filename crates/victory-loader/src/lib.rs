@@ -21,8 +21,13 @@
 //!    point on a thread with the stack size the image asks for; from then
 //!    on, pass every thread start and end on to the attached images.
 
+// Most of this crate runs on Windows only (the host's D3D12 and Win32); what is left of it
+// elsewhere (Linux, macOS: the tools and the tests that need no host) leaves helpers unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 #[cfg(windows)]
 mod console_insn;
+#[cfg(windows)]
 mod crash;
 #[cfg(windows)]
 pub mod descriptor_sites;

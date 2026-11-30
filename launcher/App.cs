@@ -21,8 +21,7 @@ sealed class App
     {
         this.host = host;
         this.test = test;
-        var local = OperatingSystem.IsWindows()
-            ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+        var local = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? AppPaths.LocalData
             : (Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x
                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"));
         ProfileDirectory = Path.Combine(local, "ProjectNeptune" + (test ? "-test" : ""));
@@ -47,7 +46,7 @@ sealed class App
             switch (cmd)
             {
                 case "init":
-                    Post(new JsonObject { ["type"] = "app", ["title"] = Title, ["test"] = test, ["os"] = OperatingSystem.IsWindows() ? "windows" : "linux", ["frame"] = host.CustomFrame,
+                    Post(new JsonObject { ["type"] = "app", ["title"] = Title, ["test"] = test, ["os"] = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux", ["frame"] = host.CustomFrame,
                         ["release"] = launch.ReleaseInfo() });
                     launch.SendSettings();
                     return;
@@ -60,4 +59,21 @@ sealed class App
     }
 
     public Launch Launcher => launch;
+}
+
+// Where the launcher's own files are. Windows and Linux: beside the executable. macOS, started from its .app:
+// the page, the icon and the starter saves are the bundle's resources, and "beside the launcher" (a release's
+// victory.exe, a source tree's build) means beside the .app.
+static class AppPaths
+{
+    static readonly string exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    public static readonly bool MacBundle = OperatingSystem.IsMacOS() && exeDir.EndsWith(".app/Contents/MacOS", StringComparison.Ordinal);
+    // ui, saves, team-saves, neptune.ico
+    public static readonly string Resources = MacBundle ? Path.GetFullPath(Path.Combine(exeDir, "..", "Resources")) : exeDir;
+    // the folder the launcher is in, as a release is laid out: victory.exe beside it
+    public static readonly string Home = MacBundle ? Path.GetFullPath(Path.Combine(exeDir, "..", "..", "..")) : exeDir;
+    // the player's own data folder, as %LOCALAPPDATA% is on Windows (macOS: ~/Library/Application Support)
+    public static string LocalData => OperatingSystem.IsMacOS()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+        : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 }

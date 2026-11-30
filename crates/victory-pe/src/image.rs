@@ -441,11 +441,13 @@ fn va_to_rva(va: u64, image_base: u64) -> Result<u32, PeError> {
 mod tests {
     use super::*;
 
-    /// The test binary itself is a real MSVC-linked PE32+ image.
+    /// The test binary itself is a real MSVC-linked PE32+ image on Windows (the
+    /// tests that parse it run there only); elsewhere it is bytes that are not one.
     fn own_image() -> Vec<u8> {
         std::fs::read(std::env::current_exe().unwrap()).unwrap()
     }
 
+    #[cfg(windows)]
     #[test]
     fn parses_own_test_binary() {
         let info = ImageInfo::parse(&own_image()).unwrap();
@@ -465,6 +467,7 @@ mod tests {
         assert!(info.tls.is_some());
     }
 
+    #[cfg(windows)]
     #[test]
     fn rva_to_file_offset_maps_entry_point() {
         let data = own_image();
@@ -473,6 +476,7 @@ mod tests {
         assert!(off < data.len());
     }
 
+    #[cfg(windows)]
     #[test]
     fn rva_to_file_offset_rejects_offsets_past_4_gib() {
         let mut info = ImageInfo::parse(&own_image()).unwrap();
@@ -493,6 +497,7 @@ mod tests {
         assert!(ImageInfo::parse(&truncated).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
     fn rejects_iat_outside_image() {
         let mut data = own_image();
